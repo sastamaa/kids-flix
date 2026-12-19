@@ -38,34 +38,44 @@ jobs:
             cp /tmp/custom_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           fi
 
-      - name: Set app label in AndroidManifest
+      - name: Configure AndroidManifest for phone and Android TV
         shell: bash
         run: |
           python3 - <<'EOF'
           from pathlib import Path
           import re
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          if p.exists():
-              text = p.read_text(encoding="utf-8")
-              text = re.sub(r'android:label="[^"]*"', 'android:label="KidsFlix"', text, count=1)
-              p.write_text(text, encoding="utf-8")
-          EOF
 
-      - name: Ensure INTERNET permission in AndroidManifest
-        shell: bash
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
           p = Path("android/app/src/main/AndroidManifest.xml")
-          if p.exists():
-              text = p.read_text(encoding="utf-8")
-              perm = '<uses-permission android:name="android.permission.INTERNET"/>'
-              if "android.permission.INTERNET" not in text:
-                  text = text.replace("<manifest", '<manifest', 1)
-                  if "<application" in text:
-                      text = text.replace("<application", f"{perm}\n    <application", 1)
-                  p.write_text(text, encoding="utf-8")
-                  print("Added INTERNET permission")
+          if not p.exists():
+              raise SystemExit(0)
+
+          text = p.read_text(encoding="utf-8")
+
+          perm = '<uses-permission android:name="android.permission.INTERNET"/>'
+          if "android.permission.INTERNET" not in text and "<application" in text:
+              text = text.replace("<application", f"{perm}\n    <application", 1)
+
+          for feat in [
+              '<uses-feature android:name="android.software.leanback" android:required="false"/>',
+              '<uses-feature android:name="android.hardware.touchscreen" android:required="false"/>',
+          ]:
+              if feat not in text and "<application" in text:
+                  text = text.replace("<application", f"{feat}\n    <application", 1)
+
+          text = re.sub(r'android:label="[^"]*"', 'android:label="KidsFlix"', text, count=1)
+
+          if 'android:banner=' not in text and '<application' in text:
+              text = text.replace('<application', '<application\n        android:banner="@mipmap/ic_launcher"', 1)
+
+          leanback = '<category android:name="android.intent.category.LEANBACK_LAUNCHER"/>'
+          if leanback not in text and '<category android:name="android.intent.category.LAUNCHER"/>' in text:
+              text = text.replace(
+                  '<category android:name="android.intent.category.LAUNCHER"/>',
+                  f'<category android:name="android.intent.category.LAUNCHER"/>\n                {leanback}',
+                  1,
+              )
+
+          p.write_text(text, encoding="utf-8")
           EOF
 
       - name: Install dependencies
@@ -126,7 +136,6 @@ jobs:
 
               if text != orig:
                   p.write_text(text, encoding="utf-8")
-                  print(f"Updated lint config in {rel}")
           EOF
 
       - name: Build release APK
