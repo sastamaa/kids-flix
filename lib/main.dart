@@ -652,8 +652,25 @@ class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
           onPageStarted: (_) {
             if (mounted) setState(() => _loading = true);
           },
-          onPageFinished: (_) {
+          onPageFinished: (_) async {
             if (mounted) setState(() => _loading = false);
+            try {
+              await _controller.runJavaScript('''
+                (() => {
+                  const selectors = [
+                    '[class*="ad"]', '[id*="ad"]', '[class*="banner"]',
+                    '[class*="popup"]', '[class*="modal"]', '[class*="warp"]'
+                  ];
+                  for (const s of selectors) {
+                    document.querySelectorAll(s).forEach(el => {
+                      if (el.tagName !== 'VIDEO' && !el.querySelector('video')) {
+                        el.style.display = 'none';
+                      }
+                    });
+                  }
+                })();
+              ''');
+            } catch (_) {}
           },
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
