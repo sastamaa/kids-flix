@@ -3,15 +3,15 @@
     {
       "id": "movie_1",
       "type": "movie",
-      "title": "Чарівна подорож",
-      "description": "Повнометражний мультфільм без реклами.",
-      "posterUrl": "https://picsum.photos/seed/movie1/400/600",
+      "title": "The Hunger Games: Sunrise on the Reaping",
+      "description": "Revisit the world of Panem 24 years before the events of The Hunger Games, starting on the morning of the reaping of the 50th Hunger Games, also known as the Second Quarter Quell.",
+      "posterUrl": "https://image.tmdb.org/t/p/original/dquCRLK82My9p4jQfkNtee2AlQy.jpg",
       "episodes": [
         {
           "id": "mov_1_full",
           "season": 1,
-          "title": "Фільм",
-          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+          "title": "The Hunger Games: Sunrise on the Reaping",
+          "embedUrl": "https://coverapi.store/embed/tt32558705/"
         }
       ]
     },
