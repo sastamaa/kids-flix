@@ -7,6 +7,9 @@ import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+const String defaultCatalogUrl =
+    'https://raw.githubusercontent.com/sastamaa/kids-flix/refs/heads/main/catalog.json';
+
 void main() {
   runApp(const KidsFlixApp());
 }
@@ -103,7 +106,7 @@ const List<Show> fallbackCatalog = [
     id: 'series_demo',
     type: ContentType.series,
     title: 'Пригоди Зайчика',
-    description: 'Резервний каталог, поки не підключено ваш catalog.json.',
+    description: 'Резервний каталог, поки не завантажився catalog.json.',
     posterUrl: 'https://picsum.photos/seed/bunny/400/600',
     episodes: [
       Episode(
@@ -204,7 +207,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Show> _catalog = fallbackCatalog;
   Set<String> _hiddenShowIds = {};
   String _parentPin = '1234';
-  String _catalogUrl = '';
+  String _catalogUrl = defaultCatalogUrl;
   bool _loading = false;
   String? _statusMessage;
   (String?, String?) _lastWatched = (null, null);
@@ -219,7 +222,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final prefs = await SharedPreferences.getInstance();
     _hiddenShowIds = (prefs.getStringList('hidden_shows') ?? []).toSet();
     _parentPin = prefs.getString('parent_pin') ?? '1234';
-    _catalogUrl = prefs.getString('catalog_url') ?? '';
+
+    final savedUrl = prefs.getString('catalog_url')?.trim();
+    _catalogUrl = (savedUrl != null && savedUrl.isNotEmpty)
+        ? savedUrl
+        : defaultCatalogUrl;
 
     final cachedJson = prefs.getString('cached_catalog_json');
     if (cachedJson != null && cachedJson.isNotEmpty) {
@@ -250,8 +257,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _fetchCatalog({bool showErrors = true}) async {
-    final url = _catalogUrl.trim();
-    if (url.isEmpty) return;
+    final url = _catalogUrl.trim().isEmpty ? defaultCatalogUrl : _catalogUrl.trim();
 
     setState(() {
       _loading = true;
@@ -289,12 +295,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _saveCatalogUrl(String url) async {
+    final trimmed = url.trim();
+    final effectiveUrl = trimmed.isEmpty ? defaultCatalogUrl : trimmed;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('catalog_url', url.trim());
-    setState(() => _catalogUrl = url.trim());
-    if (_catalogUrl.isNotEmpty) {
-      await _fetchCatalog(showErrors: true);
-    }
+    await prefs.setString('catalog_url', effectiveUrl);
+    setState(() => _catalogUrl = effectiveUrl);
+    await _fetchCatalog(showErrors: true);
   }
 
   void _openParentGate() {
@@ -633,7 +639,7 @@ class _ShowDetailScreenState extends State<ShowDetailScreen> {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
-  Future<void> _playEpisode(Episode ep) async {
+ Future<void> _playEpisode(Episode ep) async {
     await ProgressStore.setLastWatched(widget.show.id, ep.id);
     if (!mounted) return;
     if (ep.isEmbed) {
@@ -963,7 +969,7 @@ class _ParentPanelScreenState extends State<ParentPanelScreen> {
             controller: _urlController,
             decoration: const InputDecoration(
               border: OutlineInputBorder(),
-              hintText: 'https://raw.githubusercontent.com/.../catalog.json',
+              hintText: defaultCatalogUrl,
             ),
           ),
           const SizedBox(height: 8),
