@@ -1,1 +1,68 @@
+name: Build KidsFlix APK
 
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+
+      - name: Scaffold Android v2 project files
+        run: |
+          mkdir -p /tmp/custom_android
+          if [ -f "android/app/src/main/AndroidManifest.xml" ]; then
+            cp android/app/src/main/AndroidManifest.xml /tmp/custom_android/AndroidManifest.xml
+          fi
+
+          rm -rf android
+          flutter create . --platforms=android --org com.sashastamarga.kidsflix --project-name kids_flix_android
+
+          if [ -f "/tmp/custom_android/AndroidManifest.xml" ]; then
+            cp /tmp/custom_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          fi
+
+      - name: Ensure INTERNET permission in AndroidManifest
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          if p.exists():
+              text = p.read_text(encoding="utf-8")
+              perm = '<uses-permission android:name="android.permission.INTERNET"/>'
+              if "android.permission.INTERNET" not in text:
+                  text = text.replace("<manifest", f'<manifest', 1)
+                  if "<application" in text:
+                      text = text.replace("<application", f"{perm}\n    <application", 1)
+                  p.write_text(text, encoding="utf-8")
+                  print("Added INTERNET permission")
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kidsflix-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
