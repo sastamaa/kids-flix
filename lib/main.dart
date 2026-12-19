@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 void main() {
   runApp(const KidsFlixApp());
@@ -37,18 +38,23 @@ class KidsFlixApp extends StatelessWidget {
 class Episode {
   final String id;
   final String title;
-  final String videoUrl;
+  final String? videoUrl;
+  final String? embedUrl;
 
   const Episode({
     required this.id,
     required this.title,
-    required this.videoUrl,
+    this.videoUrl,
+    this.embedUrl,
   });
+
+  bool get isEmbed => (embedUrl ?? '').trim().isNotEmpty;
 
   factory Episode.fromJson(Map<String, dynamic> json) => Episode(
         id: json['id'] as String,
         title: json['title'] as String,
-        videoUrl: json['videoUrl'] as String,
+        videoUrl: (json['videoUrl'] as String?)?.trim(),
+        embedUrl: (json['embedUrl'] as String?)?.trim(),
       );
 }
 
@@ -80,22 +86,15 @@ class Show {
 
 const List<Show> fallbackCatalog = [
   Show(
-    id: 'show_1',
-    title: 'Пригоди Зайчика',
-    description: 'Добрі короткі історії перед сном.',
-    posterUrl: 'https://picsum.photos/seed/bunny/400/600',
+    id: 'show_embed_1',
+    title: 'Серіал з embed',
+    description: 'Тестовий елемент через coverapi.store.',
+    posterUrl: 'https://picsum.photos/seed/series/400/600',
     episodes: [
       Episode(
-        id: 'ep_1_1',
-        title: 'Серія 1. Весела галявина',
-        videoUrl:
-            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-      ),
-      Episode(
-        id: 'ep_1_2',
-        title: 'Серія 2. Чарівний ліс',
-        videoUrl:
-            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
+        id: 'ep_embed_1',
+        title: 'Плеєр tt4574334',
+        embedUrl: 'https://coverapi.store/embed/tt4574334/',
       ),
     ],
   ),
@@ -110,6 +109,16 @@ class ProgressStore {
   static Future<void> setPositionSec(String episodeId, int seconds) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('pos_$episodeId', seconds < 0 ? 0 : seconds);
+  }
+
+  static Future<bool> isWatched(String episodeId) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('watched_$episodeId') ?? false;
+  }
+
+  static Future<void> setWatched(String episodeId, bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('watched_$episodeId', value);
   }
 
   static Future<void> setLastWatched(String showId, String episodeId) async {
@@ -330,7 +339,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Text(
                       _statusMessage!,
-                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.white70),
                     ),
                   ),
                 if (featured != null) _buildHeroBanner(featured),
@@ -351,7 +361,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           color: Color(0xFFE50914), size: 36),
                       title: Text(continueItem.$2.title),
                       subtitle: Text(continueItem.$1.title),
-                      onTap: () => _openEpisode(continueItem.$1, continueItem.$2),
+                      onTap: () =>
+                          openEpisode(context, continueItem.$1, continueItem.$2),
                     ),
                   ),
                 ],
@@ -468,15 +479,35 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _openEpisode(Show show, Episode ep) async {
+  Future<void> openEpisode(
+      BuildContext ctx, Show show, Episode ep) async {
     await ProgressStore.setLastWatched(show.id, ep.id);
-    if (!mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => VideoPlayerScreen(showId: show.id, episode: ep),
-      ),
-    );
+    if (!ctx.mounted) return;
+
+    if (ep.isEmbed) {
+      await ProgressStore.setWatched(ep.id, true);
+      if (!ctx.mounted) return;
+      await Navigator.push(
+        ctx,
+        MaterialPageRoute(
+          builder: (_) => EmbedPlayerScreen(
+            title: ep.title,
+            embedUrl: ep.embedUrl!,
+          ),
+        ),
+      );
+    } else if ((ep.videoUrl ?? '').isNotEmpty) {
+      await Navigator.push(
+        ctx,
+        MaterialPageRoute(
+          builder: (_) => VideoPlayerScreen(
+            showId: show.id,
+            episode: ep,
+          ),
+        ),
+      );
+    }
+
     _lastWatched = await ProgressStore.getLastWatched();
     if (mounted) setState(() {});
   }
@@ -493,16 +524,18 @@ class ShowDetailScreen extends StatefulWidget {
 
 class _ShowDetailScreenState extends State<ShowDetailScreen> {
   final Map<String, int> _positions = {};
+  final Map<String, bool> _watched = {};
 
   @override
   void initState() {
     super.initState();
-    _loadPositions();
+    _loadProgress();
   }
 
-  Future<void> _loadPositions() async {
+  Future<void> _loadProgress() async {
     for (final ep in widget.show.episodes) {
       _positions[ep.id] = await ProgressStore.getPositionSec(ep.id);
+      _watched[ep.id] = await ProgressStore.isWatched(ep.id);
     }
     if (mounted) setState(() {});
   }
@@ -538,30 +571,114 @@ class _ShowDetailScreenState extends State<ShowDetailScreen> {
           const SizedBox(height: 8),
           ...widget.show.episodes.map((ep) {
             final savedSec = _positions[ep.id] ?? 0;
+            final watched = _watched[ep.id] ?? false;
+
+            String? subtitleText;
+            if (ep.isEmbed) {
+              subtitleText = watched ? 'Відкривалося в плеєрі' : 'Вебплеєр';
+            } else if (savedSec > 5) {
+              subtitleText = 'Зупинилися на ${_formatSec(savedSec)}';
+            }
+
             return Card(
               color: const Color(0xFF1F1F1F),
               child: ListTile(
                 leading: const Icon(Icons.play_circle_fill,
                     color: Color(0xFFE50914), size: 36),
                 title: Text(ep.title),
-                subtitle: savedSec > 5
-                    ? Text('Зупинилися на ${_formatSec(savedSec)}')
-                    : null,
+                subtitle: subtitleText != null ? Text(subtitleText) : null,
                 onTap: () async {
                   await ProgressStore.setLastWatched(widget.show.id, ep.id);
                   if (!context.mounted) return;
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          VideoPlayerScreen(showId: widget.show.id, episode: ep),
-                    ),
-                  );
-                  await _loadPositions();
+                  if (ep.isEmbed) {
+                    await ProgressStore.setWatched(ep.id, true);
+                    if (!context.mounted) return;
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => EmbedPlayerScreen(
+                          title: ep.title,
+                          embedUrl: ep.embedUrl!,
+                        ),
+                      ),
+                    );
+                  } else if ((ep.videoUrl ?? '').isNotEmpty) {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => VideoPlayerScreen(
+                          showId: widget.show.id,
+                          episode: ep,
+                        ),
+                      ),
+                    );
+                  }
+                  await _loadProgress();
                 },
               ),
             );
           }),
+        ],
+      ),
+    );
+  }
+}
+
+class EmbedPlayerScreen extends StatefulWidget {
+  final String title;
+  final String embedUrl;
+
+  const EmbedPlayerScreen({
+    super.key,
+    required this.title,
+    required this.embedUrl,
+  });
+
+  @override
+  State<EmbedPlayerScreen> createState() => _EmbedPlayerScreenState();
+}
+
+class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
+  late final WebViewController _controller;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageStarted: (_) {
+            if (mounted) setState(() => _loading = true);
+          },
+          onPageFinished: (_) {
+            if (mounted) setState(() => _loading = false);
+          },
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            if (uri != null && uri.host.endsWith('coverapi.store')) {
+              return NavigationDecision.navigate;
+            }
+            return NavigationDecision.prevent;
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(widget.embedUrl));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(title: Text(widget.title)),
+      body: Stack(
+        children: [
+          WebViewWidget(controller: _controller),
+          if (_loading)
+            const Center(
+              child: CircularProgressIndicator(color: Color(0xFFE50914)),
+            ),
         ],
       ),
     );
@@ -595,8 +712,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   Future<void> _initPlayer() async {
     final savedSec = await ProgressStore.getPositionSec(widget.episode.id);
-    _videoController =
-        VideoPlayerController.networkUrl(Uri.parse(widget.episode.videoUrl));
+    _videoController = VideoPlayerController.networkUrl(
+      Uri.parse(widget.episode.videoUrl!),
+    );
     await _videoController.initialize();
 
     final durationSec = _videoController.value.duration.inSeconds;
@@ -624,6 +742,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     final total = _videoController.value.duration.inSeconds;
     if (total > 0 && pos >= total - 3) {
       await ProgressStore.setPositionSec(widget.episode.id, 0);
+      await ProgressStore.setWatched(widget.episode.id, true);
     } else {
       await ProgressStore.setPositionSec(widget.episode.id, pos);
     }
