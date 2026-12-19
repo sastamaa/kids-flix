@@ -38,6 +38,20 @@ jobs:
             cp /tmp/custom_android/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           fi
 
+      - name: Set app label in AndroidManifest
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import re
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          if p.exists():
+              text = p.read_text(encoding="utf-8")
+              text = re.sub(r'android:label="[^"]*"', 'android:label="KidsFlix"', text, count=1)
+              p.write_text(text, encoding="utf-8")
+          EOF
+  
+
       - name: Ensure INTERNET permission in AndroidManifest
         shell: bash
         run: |
