@@ -1,1 +1,22 @@
-
+{
+  "shows": [
+    {
+      "id": "show_1",
+      "title": "Пригоди Зайчика",
+      "description": "Добрі короткі історії перед сном.",
+      "posterUrl": "https://picsum.photos/seed/bunny/400/600",
+      "episodes": [
+        {
+          "id": "ep_1_1",
+          "title": "Серія 1. Весела галявина",
+          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+        },
+        {
+          "id": "ep_1_2",
+          "title": "Серія 2. Чарівний ліс",
+          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+        }
+      ]
+    }
+  ]
+}
