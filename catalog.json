@@ -1,20 +1,28 @@
 {
   "shows": [
     {
-      "id": "show_1",
+      "id": "show_embed_1",
+      "title": "Серіал з embed",
+      "description": "Відкривається через вебплеєр coverapi.store.",
+      "posterUrl": "https://picsum.photos/seed/series/400/600",
+      "episodes": [
+        {
+          "id": "ep_embed_1",
+          "title": "Сторінка плеєра tt4574334",
+          "embedUrl": "https://coverapi.store/embed/tt4574334/"
+        }
+      ]
+    },
+    {
+      "id": "show_mp4_1",
       "title": "Пригоди Зайчика",
-      "description": "Добрі короткі історії перед сном.",
+      "description": "Пряме відео з автопродовженням по секундах.",
       "posterUrl": "https://picsum.photos/seed/bunny/400/600",
       "episodes": [
         {
-          "id": "ep_1_1",
+          "id": "ep_mp4_1",
           "title": "Серія 1. Весела галявина",
-          "embedUrl": "https://coverapi.store/embed/tt4574334/"
-        },
-        {
-          "id": "ep_1_2",
-          "title": "Серія 2. Чарівний ліс",
-          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
         }
       ]
     }
