@@ -35,24 +35,30 @@ class KidsFlixApp extends StatelessWidget {
   }
 }
 
+enum ContentType { movie, series }
+
 class Episode {
   final String id;
   final String title;
+  final int season;
   final String? videoUrl;
   final String? embedUrl;
 
   const Episode({
     required this.id,
     required this.title,
+    this.season = 1,
     this.videoUrl,
     this.embedUrl,
   });
 
   bool get isEmbed => (embedUrl ?? '').trim().isNotEmpty;
+  bool get hasDirectVideo => (videoUrl ?? '').trim().isNotEmpty;
 
   factory Episode.fromJson(Map<String, dynamic> json) => Episode(
         id: json['id'] as String,
         title: json['title'] as String,
+        season: (json['season'] as int?) ?? 1,
         videoUrl: (json['videoUrl'] as String?)?.trim(),
         embedUrl: (json['embedUrl'] as String?)?.trim(),
       );
@@ -60,6 +66,7 @@ class Episode {
 
 class Show {
   final String id;
+  final ContentType type;
   final String title;
   final String description;
   final String posterUrl;
@@ -67,34 +74,44 @@ class Show {
 
   const Show({
     required this.id,
+    this.type = ContentType.series,
     required this.title,
     required this.description,
     required this.posterUrl,
     required this.episodes,
   });
 
-  factory Show.fromJson(Map<String, dynamic> json) => Show(
-        id: json['id'] as String,
-        title: json['title'] as String,
-        description: (json['description'] ?? '') as String,
-        posterUrl: (json['posterUrl'] ?? '') as String,
-        episodes: ((json['episodes'] as List?) ?? [])
-            .map((e) => Episode.fromJson(Map<String, dynamic>.from(e)))
-            .toList(),
-      );
+  factory Show.fromJson(Map<String, dynamic> json) {
+    final rawType = (json['type'] ?? 'series').toString().toLowerCase();
+    final parsedType =
+        rawType == 'movie' ? ContentType.movie : ContentType.series;
+    return Show(
+      id: json['id'] as String,
+      type: parsedType,
+      title: json['title'] as String,
+      description: (json['description'] ?? '') as String,
+      posterUrl: (json['posterUrl'] ?? '') as String,
+      episodes: ((json['episodes'] as List?) ?? [])
+          .map((e) => Episode.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
 }
 
 const List<Show> fallbackCatalog = [
   Show(
-    id: 'show_embed_1',
-    title: 'Серіал з embed',
-    description: 'Тестовий елемент через coverapi.store.',
-    posterUrl: 'https://picsum.photos/seed/series/400/600',
+    id: 'series_demo',
+    type: ContentType.series,
+    title: 'Пригоди Зайчика',
+    description: 'Резервний каталог, поки не підключено ваш catalog.json.',
+    posterUrl: 'https://picsum.photos/seed/bunny/400/600',
     episodes: [
       Episode(
-        id: 'ep_embed_1',
-        title: 'Плеєр tt4574334',
-        embedUrl: 'https://coverapi.store/embed/tt4574334/',
+        id: 'ep_demo_1',
+        season: 1,
+        title: 'Серія 1. Весела галявина',
+        videoUrl:
+            'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
       ),
     ],
   ),
@@ -132,6 +149,46 @@ class ProgressStore {
     return (
       prefs.getString('last_show_id'),
       prefs.getString('last_episode_id'),
+    );
+  }
+}
+
+class FocusableCard extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onTap;
+
+  const FocusableCard({
+    super.key,
+    required this.child,
+    required this.onTap,
+  });
+
+  @override
+  State<FocusableCard> createState() => _FocusableCardState();
+}
+
+class _FocusableCardState extends State<FocusableCard> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (f) => setState(() => _focused = f),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _focused ? Colors.white : Colors.transparent,
+            width: 3,
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: widget.onTap,
+          child: widget.child,
+        ),
+      ),
     );
   }
 }
@@ -177,14 +234,18 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _applyCatalogJson(String rawJson) {
-    final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
-    final list = (decoded['shows'] as List?) ?? [];
-    final parsed = list
-        .map((item) => Show.fromJson(Map<String, dynamic>.from(item)))
-        .toList();
-    if (parsed.isNotEmpty) {
+  bool _applyCatalogJson(String rawJson) {
+    try {
+      final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
+      final list = (decoded['shows'] as List?) ?? [];
+      final parsed = list
+          .map((item) => Show.fromJson(Map<String, dynamic>.from(item)))
+          .toList();
+      if (parsed.isEmpty) return false;
       _catalog = parsed;
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -201,10 +262,14 @@ class _HomeScreenState extends State<HomeScreen> {
       final res =
           await http.get(Uri.parse(url)).timeout(const Duration(seconds: 12));
       if (res.statusCode == 200) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('cached_catalog_json', res.body);
-        _applyCatalogJson(res.body);
-        _statusMessage = 'Каталог оновлено';
+        final ok = _applyCatalogJson(res.body);
+        if (ok) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('cached_catalog_json', res.body);
+          _statusMessage = 'Каталог оновлено';
+        } else if (showErrors) {
+          _statusMessage = 'Помилка у форматі catalog.json';
+        }
       } else if (showErrors) {
         _statusMessage = 'Помилка завантаження (${res.statusCode})';
       }
@@ -295,6 +360,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final visibleShows =
         _catalog.where((s) => !_hiddenShowIds.contains(s.id)).toList();
+    final movies =
+        visibleShows.where((s) => s.type == ContentType.movie).toList();
+    final series =
+        visibleShows.where((s) => s.type == ContentType.series).toList();
     final featured = visibleShows.isNotEmpty ? visibleShows.first : null;
     final continueItem = _findContinueWatching(visibleShows);
 
@@ -353,43 +422,62 @@ class _HomeScreenState extends State<HomeScreen> {
                           TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                     ),
                   ),
-                  Card(
-                    color: const Color(0xFF1F1F1F),
-                    margin: const EdgeInsets.symmetric(horizontal: 16),
-                    child: ListTile(
-                      leading: const Icon(Icons.play_circle_fill,
-                          color: Color(0xFFE50914), size: 36),
-                      title: Text(continueItem.$2.title),
-                      subtitle: Text(continueItem.$1.title),
-                      onTap: () =>
-                          openEpisode(context, continueItem.$1, continueItem.$2),
+                  FocusableCard(
+                    onTap: () =>
+                        _openEpisode(continueItem.$1, continueItem.$2),
+                    child: Card(
+                      color: const Color(0xFF1F1F1F),
+                      margin: const EdgeInsets.symmetric(horizontal: 16),
+                      child: ListTile(
+                        leading: const Icon(Icons.play_circle_fill,
+                            color: Color(0xFFE50914), size: 36),
+                        title: Text(continueItem.$2.title),
+                        subtitle: Text(continueItem.$1.title),
+                      ),
                     ),
                   ),
                 ],
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 20, 16, 12),
-                  child: Text(
-                    'Дозволені мультики',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                if (movies.isNotEmpty) ...[
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 20, 16, 12),
+                    child: Text(
+                      'Фільми',
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
                   ),
-                ),
-                SizedBox(
-                  height: 220,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    itemCount: visibleShows.length,
-                    itemBuilder: (context, index) =>
-                        _buildPosterCard(visibleShows[index]),
+                  _buildShelf(movies),
+                ],
+                if (series.isNotEmpty) ...[
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 20, 16, 12),
+                    child: Text(
+                      'Серіали',
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
                   ),
-                ),
+                  _buildShelf(series),
+                ],
               ],
             ),
     );
   }
 
+  Widget _buildShelf(List<Show> shows) {
+    return SizedBox(
+      height: 220,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        itemCount: shows.length,
+        itemBuilder: (context, index) => _buildPosterCard(shows[index]),
+      ),
+    );
+  }
+
   Widget _buildHeroBanner(Show show) {
-    return GestureDetector(
+    return FocusableCard(
       onTap: () => _openShow(show),
       child: Container(
         height: 260,
@@ -439,7 +527,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildPosterCard(Show show) {
-    return GestureDetector(
+    return FocusableCard(
       onTap: () => _openShow(show),
       child: Container(
         width: 140,
@@ -479,16 +567,15 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> openEpisode(
-      BuildContext ctx, Show show, Episode ep) async {
+  Future<void> _openEpisode(Show show, Episode ep) async {
     await ProgressStore.setLastWatched(show.id, ep.id);
-    if (!ctx.mounted) return;
+    if (!mounted) return;
 
     if (ep.isEmbed) {
       await ProgressStore.setWatched(ep.id, true);
-      if (!ctx.mounted) return;
+      if (!mounted) return;
       await Navigator.push(
-        ctx,
+        context,
         MaterialPageRoute(
           builder: (_) => EmbedPlayerScreen(
             title: ep.title,
@@ -496,9 +583,9 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
-    } else if ((ep.videoUrl ?? '').isNotEmpty) {
+    } else if (ep.hasDirectVideo) {
       await Navigator.push(
-        ctx,
+        context,
         MaterialPageRoute(
           builder: (_) => VideoPlayerScreen(
             showId: show.id,
@@ -546,8 +633,44 @@ class _ShowDetailScreenState extends State<ShowDetailScreen> {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
+  Future<void> _playEpisode(Episode ep) async {
+    await ProgressStore.setLastWatched(widget.show.id, ep.id);
+    if (!mounted) return;
+    if (ep.isEmbed) {
+      await ProgressStore.setWatched(ep.id, true);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => EmbedPlayerScreen(
+            title: ep.title,
+            embedUrl: ep.embedUrl!,
+          ),
+        ),
+      );
+    } else if (ep.hasDirectVideo) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => VideoPlayerScreen(
+            showId: widget.show.id,
+            episode: ep,
+          ),
+        ),
+      );
+    }
+    await _loadProgress();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isMovie = widget.show.type == ContentType.movie;
+    final groupedBySeason = <int, List<Episode>>{};
+    for (final ep in widget.show.episodes) {
+      groupedBySeason.putIfAbsent(ep.season, () => []).add(ep);
+    }
+    final seasons = groupedBySeason.keys.toList()..sort();
+
     return Scaffold(
       appBar: AppBar(title: Text(widget.show.title)),
       body: ListView(
@@ -563,61 +686,58 @@ class _ShowDetailScreenState extends State<ShowDetailScreen> {
           ),
           const SizedBox(height: 16),
           Text(widget.show.description, style: const TextStyle(fontSize: 16)),
-          const SizedBox(height: 24),
-          const Text(
-            'Серії',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          ...widget.show.episodes.map((ep) {
-            final savedSec = _positions[ep.id] ?? 0;
-            final watched = _watched[ep.id] ?? false;
-
-            String? subtitleText;
-            if (ep.isEmbed) {
-              subtitleText = watched ? 'Відкривалося в плеєрі' : 'Вебплеєр';
-            } else if (savedSec > 5) {
-              subtitleText = 'Зупинилися на ${_formatSec(savedSec)}';
-            }
-
-            return Card(
-              color: const Color(0xFF1F1F1F),
-              child: ListTile(
-                leading: const Icon(Icons.play_circle_fill,
-                    color: Color(0xFFE50914), size: 36),
-                title: Text(ep.title),
-                subtitle: subtitleText != null ? Text(subtitleText) : null,
-                onTap: () async {
-                  await ProgressStore.setLastWatched(widget.show.id, ep.id);
-                  if (!context.mounted) return;
-                  if (ep.isEmbed) {
-                    await ProgressStore.setWatched(ep.id, true);
-                    if (!context.mounted) return;
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => EmbedPlayerScreen(
-                          title: ep.title,
-                          embedUrl: ep.embedUrl!,
-                        ),
-                      ),
-                    );
-                  } else if ((ep.videoUrl ?? '').isNotEmpty) {
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => VideoPlayerScreen(
-                          showId: widget.show.id,
-                          episode: ep,
-                        ),
-                      ),
-                    );
-                  }
-                  await _loadProgress();
-                },
+          const SizedBox(height: 16),
+          if (isMovie && widget.show.episodes.isNotEmpty)
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFE50914),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-            );
-          }),
+              onPressed: () => _playEpisode(widget.show.episodes.first),
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Дивитися фільм'),
+            )
+          else
+            ...seasons.map((seasonNum) {
+              final eps = groupedBySeason[seasonNum]!;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 16),
+                  Text(
+                    'Сезон $seasonNum',
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  ...eps.map((ep) {
+                    final savedSec = _positions[ep.id] ?? 0;
+                    final watched = _watched[ep.id] ?? false;
+
+                    String? subtitleText;
+                    if (ep.isEmbed) {
+                      subtitleText =
+                          watched ? 'Відкривалося в плеєрі' : 'Вебплеєр';
+                    } else if (savedSec > 5) {
+                      subtitleText = 'Зупинилися на ${_formatSec(savedSec)}';
+                    }
+
+                    return Card(
+                      color: const Color(0xFF1F1F1F),
+                      child: ListTile(
+                        leading: const Icon(Icons.play_circle_fill,
+                            color: Color(0xFFE50914), size: 36),
+                        title: Text(ep.title),
+                        subtitle:
+                            subtitleText != null ? Text(subtitleText) : null,
+                        onTap: () => _playEpisode(ep),
+                      ),
+                    );
+                  }),
+                ],
+              );
+            }),
         ],
       ),
     );
@@ -859,15 +979,18 @@ class _ParentPanelScreenState extends State<ParentPanelScreen> {
           ),
           const Divider(height: 32),
           const Text(
-            'Видимість мультиків',
+            'Видимість фільмів і серіалів',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
           ),
           const SizedBox(height: 8),
           ...widget.catalog.map((show) {
             final isVisible = !_hidden.contains(show.id);
+            final typeLabel = show.type == ContentType.movie
+                ? 'Фільм'
+                : 'Серіал • ${show.episodes.length} серій';
             return SwitchListTile(
               title: Text(show.title),
-              subtitle: Text('${show.episodes.length} серій'),
+              subtitle: Text(typeLabel),
               value: isVisible,
               onChanged: (val) {
                 setState(() {
