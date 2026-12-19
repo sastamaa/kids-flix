@@ -1,28 +1,38 @@
 {
   "shows": [
     {
-      "id": "show_embed_1",
-      "title": "Серіал з embed",
-      "description": "Відкривається через вебплеєр coverapi.store.",
-      "posterUrl": "https://picsum.photos/seed/series/400/600",
+      "id": "movie_1",
+      "type": "movie",
+      "title": "Чарівна подорож",
+      "description": "Повнометражний мультфільм без реклами.",
+      "posterUrl": "https://picsum.photos/seed/movie1/400/600",
       "episodes": [
         {
-          "id": "ep_embed_1",
-          "title": "Сторінка плеєра tt4574334",
-          "embedUrl": "https://coverapi.store/embed/tt4574334/"
+          "id": "mov_1_full",
+          "season": 1,
+          "title": "Фільм",
+          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
         }
       ]
     },
     {
-      "id": "show_mp4_1",
+      "id": "series_1",
+      "type": "series",
       "title": "Пригоди Зайчика",
-      "description": "Пряме відео з автопродовженням по секундах.",
+      "description": "Серіал з кількома серіями та автопродовженням.",
       "posterUrl": "https://picsum.photos/seed/bunny/400/600",
       "episodes": [
         {
-          "id": "ep_mp4_1",
+          "id": "ep_1_1",
+          "season": 1,
           "title": "Серія 1. Весела галявина",
-          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+        },
+        {
+          "id": "ep_1_2",
+          "season": 1,
+          "title": "Серія 2. Чарівний ліс",
+          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4"
         }
       ]
     }
