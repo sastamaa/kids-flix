@@ -6,9 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
-const String defaultCatalogUrl =
-    'https://raw.githubusercontent.com/sastamaa/kids-flix/refs/heads/main/catalog.json';
+const String defaultSeriesCatalogUrl =
+    'https://raw.githubusercontent.com/sastamaa/kids-flix-catalog/refs/heads/main/series.json';
+const String defaultMoviesCatalogUrl =
+    'https://raw.githubusercontent.com/sastamaa/kids-flix-catalog/refs/heads/main/movies.json';
 
 void main() {
   runApp(const KidsFlixApp());
@@ -59,8 +62,8 @@ class Episode {
   bool get hasDirectVideo => (videoUrl ?? '').trim().isNotEmpty;
 
   factory Episode.fromJson(Map<String, dynamic> json) => Episode(
-        id: json['id'] as String,
-        title: json['title'] as String,
+        id: (json['id'] ?? '').toString(),
+        title: (json['title'] ?? 'Серія').toString(),
         season: (json['season'] as int?) ?? 1,
         videoUrl: (json['videoUrl'] as String?)?.trim(),
         embedUrl: (json['embedUrl'] as String?)?.trim(),
@@ -84,18 +87,21 @@ class Show {
     required this.episodes,
   });
 
-  factory Show.fromJson(Map<String, dynamic> json) {
+  factory Show.fromJson(
+    Map<String, dynamic> json, {
+    ContentType? forcedType,
+  }) {
     final rawType = (json['type'] ?? 'series').toString().toLowerCase();
-    final parsedType =
-        rawType == 'movie' ? ContentType.movie : ContentType.series;
+    final parsedType = forcedType ??
+        (rawType == 'movie' ? ContentType.movie : ContentType.series);
     return Show(
-      id: json['id'] as String,
+      id: (json['id'] ?? '').toString(),
       type: parsedType,
-      title: json['title'] as String,
+      title: (json['title'] ?? 'Без назви').toString(),
       description: (json['description'] ?? '') as String,
       posterUrl: (json['posterUrl'] ?? '') as String,
       episodes: ((json['episodes'] as List?) ?? [])
-          .map((e) => Episode.fromJson(Map<String, dynamic>.from(e)))
+          .map((e) => Episode.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
     );
   }
@@ -106,7 +112,7 @@ const List<Show> fallbackCatalog = [
     id: 'series_demo',
     type: ContentType.series,
     title: 'Пригоди Зайчика',
-    description: 'Резервний каталог, поки не завантажився catalog.json.',
+    description: 'Резервний каталог, поки не завантажилися JSON-файли.',
     posterUrl: 'https://picsum.photos/seed/bunny/400/600',
     episodes: [
       Episode(
@@ -145,14 +151,6 @@ class ProgressStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('last_show_id', showId);
     await prefs.setString('last_episode_id', episodeId);
-  }
-
-  static Future<(String?, String?)> getLastWatched() async {
-    final prefs = await SharedPreferences.getInstance();
-    return (
-      prefs.getString('last_show_id'),
-      prefs.getString('last_episode_id'),
-    );
   }
 }
 
@@ -207,10 +205,10 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Show> _catalog = fallbackCatalog;
   Set<String> _hiddenShowIds = {};
   String _parentPin = '1234';
-  String _catalogUrl = defaultCatalogUrl;
+  String _moviesUrl = defaultMoviesCatalogUrl;
+  String _seriesUrl = defaultSeriesCatalogUrl;
   bool _loading = false;
   String? _statusMessage;
-  (String?, String?) _lastWatched = (null, null);
 
   @override
   void initState() {
@@ -223,69 +221,125 @@ class _HomeScreenState extends State<HomeScreen> {
     _hiddenShowIds = (prefs.getStringList('hidden_shows') ?? []).toSet();
     _parentPin = prefs.getString('parent_pin') ?? '1234';
 
-    final savedUrl = prefs.getString('catalog_url')?.trim();
-    _catalogUrl = (savedUrl != null && savedUrl.isNotEmpty)
-        ? savedUrl
-        : defaultCatalogUrl;
+    final savedMovies = prefs.getString('movies_catalog_url')?.trim();
+    final savedSeries = prefs.getString('series_catalog_url')?.trim();
+    _moviesUrl = (savedMovies != null && savedMovies.isNotEmpty)
+        ? savedMovies
+        : defaultMoviesCatalogUrl;
+    _seriesUrl = (savedSeries != null && savedSeries.isNotEmpty)
+        ? savedSeries
+        : defaultSeriesCatalogUrl;
 
-    final cachedJson = prefs.getString('cached_catalog_json');
-    if (cachedJson != null && cachedJson.isNotEmpty) {
-      _applyCatalogJson(cachedJson);
+    final cachedMovies = prefs.getString('cached_movies_json');
+    final cachedSeries = prefs.getString('cached_series_json');
+    final combinedCached = <Show>[
+      if (cachedMovies != null)
+        ...(_parseShowsJson(cachedMovies, ContentType.movie) ?? const []),
+      if (cachedSeries != null)
+        ...(_parseShowsJson(cachedSeries, ContentType.series) ?? const []),
+    ];
+    if (combinedCached.isNotEmpty) {
+      _catalog = combinedCached;
     }
 
-    _lastWatched = await ProgressStore.getLastWatched();
     if (mounted) setState(() {});
-
-    if (_catalogUrl.trim().isNotEmpty) {
-      await _fetchCatalog(showErrors: false);
-    }
+    await _fetchCatalog(showErrors: false);
   }
 
-  bool _applyCatalogJson(String rawJson) {
+  List<Show>? _parseShowsJson(String rawJson, ContentType forcedType) {
     try {
-      final decoded = jsonDecode(rawJson) as Map<String, dynamic>;
-      final list = (decoded['shows'] as List?) ?? [];
-      final parsed = list
-          .map((item) => Show.fromJson(Map<String, dynamic>.from(item)))
+      final decoded = jsonDecode(rawJson);
+      final List rawList;
+      if (decoded is Map<String, dynamic>) {
+        rawList = (decoded['shows'] as List?) ?? const [];
+      } else if (decoded is List) {
+        rawList = decoded;
+      } else {
+        return null;
+      }
+
+      return rawList
+          .map((item) => Show.fromJson(
+                Map<String, dynamic>.from(item as Map),
+                forcedType: forcedType,
+              ))
+          .where((s) => s.id.isNotEmpty)
           .toList();
-      if (parsed.isEmpty) return false;
-      _catalog = parsed;
-      return true;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
   Future<void> _fetchCatalog({bool showErrors = true}) async {
-    final url = _catalogUrl.trim().isEmpty ? defaultCatalogUrl : _catalogUrl.trim();
+    final moviesUrl =
+        _moviesUrl.trim().isEmpty ? defaultMoviesCatalogUrl : _moviesUrl.trim();
+    final seriesUrl =
+        _seriesUrl.trim().isEmpty ? defaultSeriesCatalogUrl : _seriesUrl.trim();
 
     setState(() {
       _loading = true;
       _statusMessage = null;
     });
 
-    try {
-      final res =
-          await http.get(Uri.parse(url)).timeout(const Duration(seconds: 12));
-      if (res.statusCode == 200) {
-        final ok = _applyCatalogJson(res.body);
-        if (ok) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString('cached_catalog_json', res.body);
-          _statusMessage = 'Каталог оновлено';
-        } else if (showErrors) {
-          _statusMessage = 'Помилка у форматі catalog.json';
-        }
-      } else if (showErrors) {
-        _statusMessage = 'Помилка завантаження (${res.statusCode})';
-      }
-    } catch (_) {
-      if (showErrors) {
-        _statusMessage = 'Не вдалося оновити каталог, показано кеш';
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    final prefs = await SharedPreferences.getInstance();
+    List<Show>? parsedMovies;
+    List<Show>? parsedSeries;
+    var updatedAny = false;
+
+    await Future.wait([
+      () async {
+        try {
+          final res = await http
+              .get(Uri.parse(moviesUrl))
+              .timeout(const Duration(seconds: 12));
+          if (res.statusCode == 200) {
+            final items = _parseShowsJson(res.body, ContentType.movie);
+            if (items != null) {
+              parsedMovies = items;
+              await prefs.setString('cached_movies_json', res.body);
+              updatedAny = true;
+            }
+          }
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          final res = await http
+              .get(Uri.parse(seriesUrl))
+              .timeout(const Duration(seconds: 12));
+          if (res.statusCode == 200) {
+            final items = _parseShowsJson(res.body, ContentType.series);
+            if (items != null) {
+              parsedSeries = items;
+              await prefs.setString('cached_series_json', res.body);
+              updatedAny = true;
+            }
+          }
+        } catch (_) {}
+      }(),
+    ]);
+
+    final cachedMovies = prefs.getString('cached_movies_json');
+    final cachedSeries = prefs.getString('cached_series_json');
+
+    final movies = parsedMovies ??
+        (cachedMovies != null
+            ? (_parseShowsJson(cachedMovies, ContentType.movie) ?? const [])
+            : const []);
+    final series = parsedSeries ??
+        (cachedSeries != null
+            ? (_parseShowsJson(cachedSeries, ContentType.series) ?? const [])
+            : const []);
+
+    final combined = <Show>[...movies, ...series];
+    if (combined.isNotEmpty) {
+      _catalog = combined;
+      _statusMessage = updatedAny ? 'Каталог оновлено' : 'Показано кеш';
+    } else if (showErrors) {
+      _statusMessage = 'Не вдалося завантажити movies.json або series.json';
     }
+
+    if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _saveHiddenShows(Set<String> ids) async {
@@ -294,12 +348,20 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _hiddenShowIds = ids);
   }
 
-  Future<void> _saveCatalogUrl(String url) async {
-    final trimmed = url.trim();
-    final effectiveUrl = trimmed.isEmpty ? defaultCatalogUrl : trimmed;
+  Future<void> _saveCatalogUrls(String moviesUrl, String seriesUrl) async {
+    final effectiveMovies =
+        moviesUrl.trim().isEmpty ? defaultMoviesCatalogUrl : moviesUrl.trim();
+    final effectiveSeries =
+        seriesUrl.trim().isEmpty ? defaultSeriesCatalogUrl : seriesUrl.trim();
+
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('catalog_url', effectiveUrl);
-    setState(() => _catalogUrl = effectiveUrl);
+    await prefs.setString('movies_catalog_url', effectiveMovies);
+    await prefs.setString('series_catalog_url', effectiveSeries);
+
+    setState(() {
+      _moviesUrl = effectiveMovies;
+      _seriesUrl = effectiveSeries;
+    });
     await _fetchCatalog(showErrors: true);
   }
 
@@ -330,9 +392,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     builder: (_) => ParentPanelScreen(
                       catalog: _catalog,
                       hiddenShowIds: _hiddenShowIds,
-                      catalogUrl: _catalogUrl,
+                      moviesUrl: _moviesUrl,
+                      seriesUrl: _seriesUrl,
                       onChangedHidden: _saveHiddenShows,
-                      onSaveCatalogUrl: _saveCatalogUrl,
+                      onSaveCatalogUrls: _saveCatalogUrls,
                     ),
                   ),
                 );
@@ -349,19 +412,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  (Show, Episode)? _findContinueWatching(List<Show> visibleShows) {
-    final (lastShowId, lastEpId) = _lastWatched;
-    if (lastShowId == null || lastEpId == null) return null;
-    for (final show in visibleShows) {
-      if (show.id == lastShowId) {
-        for (final ep in show.episodes) {
-          if (ep.id == lastEpId) return (show, ep);
-        }
-      }
-    }
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
     final visibleShows =
@@ -371,7 +421,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final series =
         visibleShows.where((s) => s.type == ContentType.series).toList();
     final featured = visibleShows.isNotEmpty ? visibleShows.first : null;
-    final continueItem = _findContinueWatching(visibleShows);
 
     return Scaffold(
       appBar: AppBar(
@@ -419,30 +468,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 if (featured != null) _buildHeroBanner(featured),
-                if (continueItem != null) ...[
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 20, 16, 8),
-                    child: Text(
-                      'Продовжити перегляд',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  FocusableCard(
-                    onTap: () =>
-                        _openEpisode(continueItem.$1, continueItem.$2),
-                    child: Card(
-                      color: const Color(0xFF1F1F1F),
-                      margin: const EdgeInsets.symmetric(horizontal: 16),
-                      child: ListTile(
-                        leading: const Icon(Icons.play_circle_fill,
-                            color: Color(0xFFE50914), size: 36),
-                        title: Text(continueItem.$2.title),
-                        subtitle: Text(continueItem.$1.title),
-                      ),
-                    ),
-                  ),
-                ],
                 if (movies.isNotEmpty) ...[
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 20, 16, 12),
@@ -569,39 +594,6 @@ class _HomeScreenState extends State<HomeScreen> {
       context,
       MaterialPageRoute(builder: (_) => ShowDetailScreen(show: show)),
     );
-    _lastWatched = await ProgressStore.getLastWatched();
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _openEpisode(Show show, Episode ep) async {
-    await ProgressStore.setLastWatched(show.id, ep.id);
-    if (!mounted) return;
-
-    if (ep.isEmbed) {
-      await ProgressStore.setWatched(ep.id, true);
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => EmbedPlayerScreen(
-            title: ep.title,
-            embedUrl: ep.embedUrl!,
-          ),
-        ),
-      );
-    } else if (ep.hasDirectVideo) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => VideoPlayerScreen(
-            showId: show.id,
-            episode: ep,
-          ),
-        ),
-      );
-    }
-
-    _lastWatched = await ProgressStore.getLastWatched();
     if (mounted) setState(() {});
   }
 }
@@ -639,7 +631,7 @@ class _ShowDetailScreenState extends State<ShowDetailScreen> {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
- Future<void> _playEpisode(Episode ep) async {
+  Future<void> _playEpisode(Episode ep) async {
     await ProgressStore.setLastWatched(widget.show.id, ep.id);
     if (!mounted) return;
     if (ep.isEmbed) {
@@ -767,16 +759,23 @@ class EmbedPlayerScreen extends StatefulWidget {
 class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
   late final WebViewController _controller;
   bool _loading = true;
+  String? _errorText;
 
   @override
   void initState() {
     super.initState();
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (_) {
-            if (mounted) setState(() => _loading = true);
+            if (mounted) {
+              setState(() {
+                _loading = true;
+                _errorText = null;
+              });
+            }
           },
           onPageFinished: (_) async {
             if (mounted) setState(() => _loading = false);
@@ -785,11 +784,11 @@ class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
                 (() => {
                   const selectors = [
                     '[class*="ad"]', '[id*="ad"]', '[class*="banner"]',
-                    '[class*="popup"]', '[class*="modal"]', '[class*="warp"]'
+                    '[class*="popup"]'
                   ];
                   for (const s of selectors) {
                     document.querySelectorAll(s).forEach(el => {
-                      if (el.tagName !== 'VIDEO' && !el.querySelector('video')) {
+                      if (el.tagName !== 'VIDEO' && !el.querySelector('video, iframe')) {
                         el.style.display = 'none';
                       }
                     });
@@ -798,16 +797,33 @@ class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
               ''');
             } catch (_) {}
           },
+          onWebResourceError: (error) {
+            if (!mounted) return;
+            setState(() {
+              _loading = false;
+              if (error.isForMainFrame ?? true) {
+                _errorText =
+                    'Помилка завантаження (${error.errorCode}): ${error.description}';
+              }
+            });
+          },
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
-            if (uri != null && uri.host.endsWith('coverapi.store')) {
-              return NavigationDecision.navigate;
+            if (uri == null) return NavigationDecision.prevent;
+            if (request.isMainFrame && !uri.host.endsWith('coverapi.store')) {
+              return NavigationDecision.prevent;
             }
-            return NavigationDecision.prevent;
+            return NavigationDecision.navigate;
           },
         ),
-      )
-      ..loadRequest(Uri.parse(widget.embedUrl));
+      );
+
+    final platform = _controller.platform;
+    if (platform is AndroidWebViewController) {
+      platform.setMediaPlaybackRequiresUserGesture(false);
+    }
+
+    _controller.loadRequest(Uri.parse(widget.embedUrl));
   }
 
   @override
@@ -817,7 +833,34 @@ class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
       appBar: AppBar(title: Text(widget.title)),
       body: Stack(
         children: [
-          WebViewWidget(controller: _controller),
+          if (_errorText == null) WebViewWidget(controller: _controller),
+          if (_errorText != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _errorText!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () {
+                        setState(() {
+                          _errorText = null;
+                          _loading = true;
+                        });
+                        _controller.loadRequest(Uri.parse(widget.embedUrl));
+                      },
+                      child: const Text('Спробувати ще раз'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (_loading)
             const Center(
               child: CircularProgressIndicator(color: Color(0xFFE50914)),
@@ -918,17 +961,20 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 class ParentPanelScreen extends StatefulWidget {
   final List<Show> catalog;
   final Set<String> hiddenShowIds;
-  final String catalogUrl;
+  final String moviesUrl;
+  final String seriesUrl;
   final ValueChanged<Set<String>> onChangedHidden;
-  final Future<void> Function(String) onSaveCatalogUrl;
+  final Future<void> Function(String moviesUrl, String seriesUrl)
+      onSaveCatalogUrls;
 
   const ParentPanelScreen({
     super.key,
     required this.catalog,
     required this.hiddenShowIds,
-    required this.catalogUrl,
+    required this.moviesUrl,
+    required this.seriesUrl,
     required this.onChangedHidden,
-    required this.onSaveCatalogUrl,
+    required this.onSaveCatalogUrls,
   });
 
   @override
@@ -937,19 +983,22 @@ class ParentPanelScreen extends StatefulWidget {
 
 class _ParentPanelScreenState extends State<ParentPanelScreen> {
   late Set<String> _hidden;
-  late TextEditingController _urlController;
+  late TextEditingController _moviesController;
+  late TextEditingController _seriesController;
   bool _savingUrl = false;
 
   @override
   void initState() {
     super.initState();
     _hidden = Set.from(widget.hiddenShowIds);
-    _urlController = TextEditingController(text: widget.catalogUrl);
+    _moviesController = TextEditingController(text: widget.moviesUrl);
+    _seriesController = TextEditingController(text: widget.seriesUrl);
   }
 
   @override
   void dispose() {
-    _urlController.dispose();
+    _moviesController.dispose();
+    _seriesController.dispose();
     super.dispose();
   }
 
@@ -961,24 +1010,40 @@ class _ParentPanelScreenState extends State<ParentPanelScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           const Text(
-            'URL каталогу (catalog.json)',
+            'URL фільмів (movies.json)',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
           ),
           const SizedBox(height: 8),
           TextField(
-            controller: _urlController,
+            controller: _moviesController,
             decoration: const InputDecoration(
               border: OutlineInputBorder(),
-              hintText: defaultCatalogUrl,
+              hintText: defaultMoviesCatalogUrl,
             ),
           ),
+          const SizedBox(height: 16),
+          const Text(
+            'URL серіалів (series.json)',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
           const SizedBox(height: 8),
+          TextField(
+            controller: _seriesController,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              hintText: defaultSeriesCatalogUrl,
+            ),
+          ),
+          const SizedBox(height: 12),
           ElevatedButton(
             onPressed: _savingUrl
                 ? null
                 : () async {
                     setState(() => _savingUrl = true);
-                    await widget.onSaveCatalogUrl(_urlController.text);
+                    await widget.onSaveCatalogUrls(
+                      _moviesController.text,
+                      _seriesController.text,
+                    );
                     if (mounted) setState(() => _savingUrl = false);
                   },
             child: Text(_savingUrl ? 'Збереження...' : 'Зберегти та оновити'),
