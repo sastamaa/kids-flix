@@ -18,21 +18,15 @@
     {
       "id": "series_1",
       "type": "series",
-      "title": "Пригоди Зайчика",
-      "description": "Серіал з кількома серіями та автопродовженням.",
-      "posterUrl": "https://picsum.photos/seed/bunny/400/600",
+      "title": "Blade Runner 2099",
+      "description": "Η Κόρα, μια φυγάς που έγινε Blade Runner, ενώνει τις δυνάμεις της με την Όλγουεν, μια ετοιμοθάνατη Ρέπλικαντ, για να κυνηγήσουν έναν φυγά σε ένα αναγεννημένο Λος Άντζελες. Μαζί, αποκαλύπτουν μια αλήθεια που απειλεί να καταστρέψει την εύθραυστη πόλη τους.",
+      "posterUrl": "https://image.tmdb.org/t/p/original/d8IKBDXQvj3d6clsjqydT4xcw14.jpg",
       "episodes": [
         {
           "id": "ep_1_1",
           "season": 1,
-          "title": "Серія 1. Весела галявина",
-          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
-        },
-        {
-          "id": "ep_1_2",
-          "season": 1,
-          "title": "Серія 2. Чарівний ліс",
-          "videoUrl": "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4"
+          "title": "Blade Runner 2099",
+          "videoUrl": "https://coverapi.store/embed/tt18224594/"
         }
       ]
     }
