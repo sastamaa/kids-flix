@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
@@ -101,7 +102,8 @@ class Show {
       description: (json['description'] ?? '') as String,
       posterUrl: (json['posterUrl'] ?? '') as String,
       episodes: ((json['episodes'] as List?) ?? [])
-          .map((e) => Episode.fromJson(Map<String, dynamic>.from(e as Map)))
+          .whereType()
+          .map((e) => Episode.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
     );
   }
@@ -170,11 +172,34 @@ class FocusableCard extends StatefulWidget {
 
 class _FocusableCardState extends State<FocusableCard> {
   bool _focused = false;
+  DateTime? _lastTap;
+
+  void _handleActivate() {
+    final now = DateTime.now();
+    if (_lastTap != null && now.difference(_lastTap!).inMilliseconds < 350) {
+      return;
+    }
+    _lastTap = now;
+    widget.onTap();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
+    return FocusableActionDetector(
+      onShowFocusHighlight: (f) => setState(() => _focused = f),
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+      },
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            _handleActivate();
+            return null;
+          },
+        ),
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         decoration: BoxDecoration(
@@ -184,9 +209,9 @@ class _FocusableCardState extends State<FocusableCard> {
             width: 3,
           ),
         ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: widget.onTap,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _handleActivate,
           child: widget.child,
         ),
       ),
@@ -234,9 +259,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final cachedSeries = prefs.getString('cached_series_json');
     final combinedCached = <Show>[
       if (cachedMovies != null)
-        ...(_parseShowsJson(cachedMovies, ContentType.movie) ?? const []),
+        ...(_parseShowsJson(cachedMovies, ContentType.movie, prefix: 'movie') ??
+            const []),
       if (cachedSeries != null)
-        ...(_parseShowsJson(cachedSeries, ContentType.series) ?? const []),
+        ...(_parseShowsJson(cachedSeries, ContentType.series, prefix: 'series') ??
+            const []),
     ];
     if (combinedCached.isNotEmpty) {
       _catalog = combinedCached;
@@ -246,7 +273,11 @@ class _HomeScreenState extends State<HomeScreen> {
     await _fetchCatalog(showErrors: false);
   }
 
-  List<Show>? _parseShowsJson(String rawJson, ContentType forcedType) {
+  List<Show>? _parseShowsJson(
+    String rawJson,
+    ContentType forcedType, {
+    required String prefix,
+  }) {
     try {
       final decoded = jsonDecode(rawJson);
       final List rawList;
@@ -258,13 +289,28 @@ class _HomeScreenState extends State<HomeScreen> {
         return null;
       }
 
-      return rawList
-          .map((item) => Show.fromJson(
-                Map<String, dynamic>.from(item as Map),
-                forcedType: forcedType,
-              ))
-          .where((s) => s.id.isNotEmpty)
-          .toList();
+      final result = <Show>[];
+      for (var i = 0; i < rawList.length; i++) {
+        final item = rawList[i];
+        if (item is! Map) continue;
+        final show = Show.fromJson(
+          Map<String, dynamic>.from(item),
+          forcedType: forcedType,
+        );
+        final safeId =
+            show.id.trim().isNotEmpty ? show.id.trim() : '${prefix}_$i';
+        result.add(
+          Show(
+            id: safeId,
+            type: show.type,
+            title: show.title,
+            description: show.description,
+            posterUrl: show.posterUrl,
+            episodes: show.episodes,
+          ),
+        );
+      }
+      return result;
     } catch (_) {
       return null;
     }
@@ -284,7 +330,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final prefs = await SharedPreferences.getInstance();
     List<Show>? parsedMovies;
     List<Show>? parsedSeries;
-    var updatedAny = false;
+    String? moviesStatus;
+    String? seriesStatus;
 
     await Future.wait([
       () async {
@@ -293,14 +340,24 @@ class _HomeScreenState extends State<HomeScreen> {
               .get(Uri.parse(moviesUrl))
               .timeout(const Duration(seconds: 12));
           if (res.statusCode == 200) {
-            final items = _parseShowsJson(res.body, ContentType.movie);
+            final items = _parseShowsJson(
+              res.body,
+              ContentType.movie,
+              prefix: 'movie',
+            );
             if (items != null) {
               parsedMovies = items;
               await prefs.setString('cached_movies_json', res.body);
-              updatedAny = true;
+              moviesStatus = 'ok';
+            } else {
+              moviesStatus = 'JSON помилка';
             }
+          } else {
+            moviesStatus = 'HTTP ${res.statusCode}';
           }
-        } catch (_) {}
+        } catch (_) {
+          moviesStatus = 'мережа';
+        }
       }(),
       () async {
         try {
@@ -308,14 +365,24 @@ class _HomeScreenState extends State<HomeScreen> {
               .get(Uri.parse(seriesUrl))
               .timeout(const Duration(seconds: 12));
           if (res.statusCode == 200) {
-            final items = _parseShowsJson(res.body, ContentType.series);
+            final items = _parseShowsJson(
+              res.body,
+              ContentType.series,
+              prefix: 'series',
+            );
             if (items != null) {
               parsedSeries = items;
               await prefs.setString('cached_series_json', res.body);
-              updatedAny = true;
+              seriesStatus = 'ok';
+            } else {
+              seriesStatus = 'JSON помилка';
             }
+          } else {
+            seriesStatus = 'HTTP ${res.statusCode}';
           }
-        } catch (_) {}
+        } catch (_) {
+          seriesStatus = 'мережа';
+        }
       }(),
     ]);
 
@@ -324,19 +391,26 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final movies = parsedMovies ??
         (cachedMovies != null
-            ? (_parseShowsJson(cachedMovies, ContentType.movie) ?? const [])
+            ? (_parseShowsJson(cachedMovies, ContentType.movie,
+                    prefix: 'movie') ??
+                const [])
             : const []);
     final series = parsedSeries ??
         (cachedSeries != null
-            ? (_parseShowsJson(cachedSeries, ContentType.series) ?? const [])
+            ? (_parseShowsJson(cachedSeries, ContentType.series,
+                    prefix: 'series') ??
+                const [])
             : const []);
 
     final combined = <Show>[...movies, ...series];
     if (combined.isNotEmpty) {
       _catalog = combined;
-      _statusMessage = updatedAny ? 'Каталог оновлено' : 'Показано кеш';
-    } else if (showErrors) {
-      _statusMessage = 'Не вдалося завантажити movies.json або series.json';
+    }
+
+    if (moviesStatus == 'ok' && seriesStatus == 'ok') {
+      _statusMessage = 'Каталог оновлено';
+    } else if (showErrors || moviesStatus != 'ok' || seriesStatus != 'ok') {
+      _statusMessage = 'Фільми: $moviesStatus • Серіали: $seriesStatus';
     }
 
     if (mounted) setState(() => _loading = false);
@@ -518,6 +592,7 @@ class _HomeScreenState extends State<HomeScreen> {
           image: DecorationImage(
             image: NetworkImage(show.posterUrl),
             fit: BoxFit.cover,
+            onError: (_, __) {},
           ),
         ),
         child: Container(
@@ -573,6 +648,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   show.posterUrl,
                   width: 140,
                   fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    color: const Color(0xFF1F1F1F),
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.movie, color: Colors.white38),
+                  ),
                 ),
               ),
             ),
@@ -590,6 +670,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openShow(Show show) async {
+    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => ShowDetailScreen(show: show)),
@@ -680,6 +761,12 @@ class _ShowDetailScreenState extends State<ShowDetailScreen> {
               widget.show.posterUrl,
               height: 220,
               fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                height: 220,
+                color: const Color(0xFF1F1F1F),
+                alignment: Alignment.center,
+                child: const Icon(Icons.movie, size: 48, color: Colors.white38),
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -760,10 +847,13 @@ class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
   late final WebViewController _controller;
   bool _loading = true;
   String? _errorText;
+  late final String _initialHost;
 
   @override
   void initState() {
     super.initState();
+    _initialHost = Uri.tryParse(widget.embedUrl)?.host.toLowerCase() ?? '';
+
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
@@ -799,21 +889,26 @@ class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
           },
           onWebResourceError: (error) {
             if (!mounted) return;
-            setState(() {
-              _loading = false;
-              if (error.isForMainFrame ?? true) {
+            if (error.isForMainFrame ?? true) {
+              setState(() {
+                _loading = false;
                 _errorText =
                     'Помилка завантаження (${error.errorCode}): ${error.description}';
-              }
-            });
+              });
+            }
           },
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
             if (uri == null) return NavigationDecision.prevent;
-            if (request.isMainFrame && !uri.host.endsWith('coverapi.store')) {
-              return NavigationDecision.prevent;
+            if (!request.isMainFrame) return NavigationDecision.navigate;
+            final host = uri.host.toLowerCase();
+            if (_initialHost.isEmpty ||
+                host == _initialHost ||
+                host.endsWith('.$_initialHost') ||
+                host.endsWith('coverapi.store')) {
+              return NavigationDecision.navigate;
             }
-            return NavigationDecision.navigate;
+            return NavigationDecision.prevent;
           },
         ),
       );
@@ -821,6 +916,7 @@ class _EmbedPlayerScreenState extends State<EmbedPlayerScreen> {
     final platform = _controller.platform;
     if (platform is AndroidWebViewController) {
       platform.setMediaPlaybackRequiresUserGesture(false);
+      platform.setOnShowFileSelector((_) async => const []);
     }
 
     _controller.loadRequest(Uri.parse(widget.embedUrl));
@@ -886,9 +982,10 @@ class VideoPlayerScreen extends StatefulWidget {
 }
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
-  late VideoPlayerController _videoController;
+  VideoPlayerController? _videoController;
   ChewieController? _chewieController;
   Timer? _saveTimer;
+  String? _playerError;
 
   @override
   void initState() {
@@ -897,35 +994,55 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   }
 
   Future<void> _initPlayer() async {
-    final savedSec = await ProgressStore.getPositionSec(widget.episode.id);
-    _videoController = VideoPlayerController.networkUrl(
-      Uri.parse(widget.episode.videoUrl!),
-    );
-    await _videoController.initialize();
+    try {
+      final savedSec = await ProgressStore.getPositionSec(widget.episode.id);
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(widget.episode.videoUrl!),
+      );
+      _videoController = controller;
+      await controller.initialize();
 
-    final durationSec = _videoController.value.duration.inSeconds;
-    if (savedSec > 5 && (durationSec == 0 || savedSec < durationSec - 5)) {
-      await _videoController.seekTo(Duration(seconds: savedSec));
+      final durationSec = controller.value.duration.inSeconds;
+      if (savedSec > 5 && (durationSec == 0 || savedSec < durationSec - 5)) {
+        await controller.seekTo(Duration(seconds: savedSec));
+      }
+
+      _chewieController = ChewieController(
+        videoPlayerController: controller,
+        autoPlay: true,
+        looping: false,
+        allowFullScreen: true,
+        errorBuilder: (context, errorMessage) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'Помилка плеєра: $errorMessage',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ),
+        ),
+      );
+
+      _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        _persistProgress();
+      });
+
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _playerError = 'Не вдалося запустити відео: $e';
+        });
+      }
     }
-
-    _chewieController = ChewieController(
-      videoPlayerController: _videoController,
-      autoPlay: true,
-      looping: false,
-      allowFullScreen: true,
-    );
-
-    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      _persistProgress();
-    });
-
-    if (mounted) setState(() {});
   }
 
   Future<void> _persistProgress() async {
-    if (!_videoController.value.isInitialized) return;
-    final pos = _videoController.value.position.inSeconds;
-    final total = _videoController.value.duration.inSeconds;
+    final vc = _videoController;
+    if (vc == null || !vc.value.isInitialized) return;
+    final pos = vc.value.position.inSeconds;
+    final total = vc.value.duration.inSeconds;
     if (total > 0 && pos >= total - 3) {
       await ProgressStore.setPositionSec(widget.episode.id, 0);
       await ProgressStore.setWatched(widget.episode.id, true);
@@ -939,20 +1056,48 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     _saveTimer?.cancel();
     _persistProgress();
     _chewieController?.dispose();
-    _videoController.dispose();
+    _videoController?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final vc = _videoController;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(title: Text(widget.episode.title)),
       body: Center(
-        child: _chewieController != null &&
-                _videoController.value.isInitialized
-            ? Chewie(controller: _chewieController!)
-            : const CircularProgressIndicator(color: Color(0xFFE50914)),
+        child: _playerError != null
+            ? Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _playerError!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () {
+                        setState(() {
+                          _playerError = null;
+                          _chewieController?.dispose();
+                          _chewieController = null;
+                          _videoController?.dispose();
+                          _videoController = null;
+                        });
+                        _initPlayer();
+                      },
+                      child: const Text('Спробувати ще раз'),
+                    ),
+                  ],
+                ),
+              )
+            : (_chewieController != null && vc != null && vc.value.isInitialized)
+                ? Chewie(controller: _chewieController!)
+                : const CircularProgressIndicator(color: Color(0xFFE50914)),
       ),
     );
   }
